@@ -1,0 +1,288 @@
+// =============================================
+// Monorepo layout (suggested)
+// =============================================
+// design-app/
+// ├─ backend/                # Node API (Express)
+// │  ├─ package.json
+// │  ├─ server.js
+// │  ├─ routes/
+// │  │  ├─ health.js
+// │  │  ├─ quiz.js
+// │  │  ├─ moodboard.js
+// │  │  └─ plans.js
+// │  ├─ services/
+// │  │  ├─ aesthetic.js
+// │  │  └─ ai.js
+// │  ├─ .env.example
+// │  ├─ .gitignore
+// │  └─ README.md
+// └─ frontend/               # (Optional) React Native / Expo app
+//    └─ README.md
+
+// =============================================
+// backend/package.json
+// =============================================
+{
+  "name": "design-app-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "NODE_ENV=development nodemon server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "multer": "^1.4.5-lts.2",
+    "nanoid": "^5.0.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.0"
+  }
+}
+
+// =============================================
+// backend/.gitignore
+// =============================================
+node_modules
+.env
+uploads
+
+// =============================================
+// backend/.env.example
+// =============================================
+# Comma-separated list of allowed origins for CORS
+ALLOWED_ORIGINS=http://localhost:19006,http://localhost:8081
+PUBLIC_ORIGIN=
+
+// =============================================
+// backend/server.js
+// =============================================
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import path from 'node:path';
+import fs from 'node:fs';
+
+import healthRouter from './routes/health.js';
+import quizRouter from './routes/quiz.js';
+import moodboardRouter from './routes/moodboard.js';
+import plansRouter from './routes/plans.js';
+
+const app = express();
+
+// --- CORS ---
+const allowedFromEnv = (process.env.ALLOWED_ORIGINS || '').split(',').filter(Boolean);
+const dynamicOrigins = new Set(allowedFromEnv);
+if (process.env.PUBLIC_ORIGIN) dynamicOrigins.add(process.env.PUBLIC_ORIGIN);
+app.use(cors({
+  origin: function(origin, cb){
+    if (!origin) return cb(null, true); // mobile or curl
+    if (dynamicOrigins.has(origin) || dynamicOrigins.has('*')) return cb(null, true);
+    return cb(null, false);
+  },
+  credentials: true
+}));
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+
+// Ensure uploads dir exists
+const uploadsDir = path.join(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir);
+
+// --- Routes ---
+app.use('/healthz', healthRouter);
+app.use('/quiz', quizRouter);
+app.use('/moodboard', moodboardRouter);
+app.use('/plans', plansRouter);
+
+// Root
+app.get('/', (_, res) => res.json({ name: 'Design API', version: '0.1.0' }));
+
+// --- Start ---
+const PORT = process.env.PORT || 4000;
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Design API listening on http://0.0.0.0:${PORT}`);
+});
+
+// =============================================
+// backend/routes/health.js
+// =============================================
+import { Router } from 'express';
+const router = Router();
+router.get('/', (req, res) => res.status(200).json({ ok: true }));
+export default router;
+
+// =============================================
+// backend/services/aesthetic.js
+// =============================================
+// Simple rule-based scorer for an MVP. Replace with ML later.
+export const AESTHETICS = [
+  'Modern', 'Transitional', 'Traditional', 'Scandinavian', 'Bohemian', 'Japandi', 'Industrial', 'Mediterranean'
+];
+
+export const QUESTION_MAP = {
+  q1: {
+    a1: { Modern: 2, Scandinavian: 1 },
+    a2: { Traditional: 2, Mediterranean: 1 },
+    a3: { Bohemian: 2, Japandi: 1 },
+  },
+  q2: {
+    a1: { Modern: 1, Industrial: 2 },
+    a2: { Transitional: 2, Traditional: 1 },
+    a3: { Scandinavian: 2, Japandi: 1 },
+  },
+  q3: {
+    a1: { Bohemian: 2, Mediterranean: 1 },
+    a2: { Modern: 2, Transitional: 1 },
+    a3: { Traditional: 2, Scandinavian: 1 },
+  },
+};
+
+export function scoreQuiz(answers = []){
+  const scores = Object.fromEntries(AESTHETICS.map(a => [a, 0]));
+  for (const ans of answers){
+    const mapping = QUESTION_MAP?.[ans.question_id]?.[ans.answer_id] || {};
+    for (const [style, pts] of Object.entries(mapping)){
+      scores[style] += pts;
+    }
+  }
+  const sorted = Object.entries(scores).sort((a,b) => b[1]-a[1]);
+  const [primary] = sorted[0];
+  const secondary = sorted[1]?.[0] || null;
+  const total = Object.values(scores).reduce((s,n)=>s+n, 0) || 1;
+  const confidence = scores[primary]/total;
+  return { primary, secondary, confidence };
+}
+
+// =============================================
+// backend/routes/quiz.js
+// =============================================
+import { Router } from 'express';
+import { scoreQuiz } from '../services/aesthetic.js';
+
+const router = Router();
+
+// POST /quiz/score
+// Body: [{ question_id: 'q1', answer_id: 'a2' }, ...]
+router.post('/score', (req, res) => {
+  const result = scoreQuiz(req.body || []);
+  res.json(result);
+});
+
+export default router;
+
+// =============================================
+// backend/services/ai.js
+// =============================================
+// Stub for AI image generation. Wire to your provider later.
+export function generateMoodboard({ prompt, aesthetic, color_palette }){
+  // Normalize prompt for your provider here if needed.
+  const images = [
+    'https://picsum.photos/seed/mood1/1024/768',
+    'https://picsum.photos/seed/mood2/1024/768',
+    'https://picsum.photos/seed/mood3/1024/768'
+  ];
+  return { image_urls: images };
+}
+
+// =============================================
+// backend/routes/moodboard.js
+// =============================================
+import { Router } from 'express';
+import { generateMoodboard } from '../services/ai.js';
+
+const router = Router();
+
+// POST /moodboard
+// { prompt: string, aesthetic?: string, color_palette?: string[] }
+router.post('/', (req, res) => {
+  const data = req.body || {};
+  const out = generateMoodboard(data);
+  res.json(out);
+});
+
+export default router;
+
+// =============================================
+// backend/routes/plans.js
+// =============================================
+import { Router } from 'express';
+import multer from 'multer';
+import path from 'node:path';
+import { nanoid } from 'nanoid';
+
+const router = Router();
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, path.join(process.cwd(), 'uploads')),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    cb(null, `${Date.now()}-${nanoid(6)}${ext}`);
+  }
+});
+
+const upload = multer({ storage });
+
+// POST /plans
+// multipart/form-data fields:
+//  - room_name (text)
+//  - width_ft, length_ft, height_ft (text numbers)
+//  - images[] (multiple files, optional)
+//  - lidar_file (single file, optional)
+router.post('/', upload.fields([
+  { name: 'images', maxCount: 10 },
+  { name: 'lidar_file', maxCount: 1 }
+]), (req, res) => {
+  const { room_name, width_ft, length_ft, height_ft } = req.body;
+  const images = (req.files?.images || []).map(f => ({ filename: f.filename, path: f.path }));
+  const lidar = (req.files?.lidar_file || [])[0];
+
+  const plan_id = nanoid(10);
+  res.json({
+    plan_id,
+    message: 'Plan received',
+    meta: { room_name, width_ft: Number(width_ft), length_ft: Number(length_ft), height_ft: Number(height_ft) },
+    uploads: { images, lidar: lidar ? { filename: lidar.filename, path: lidar.path } : null }
+  });
+});
+
+export default router;
+
+// =============================================
+// backend/README.md (snippet)
+// =============================================
+// Local dev
+// 1) cd backend && npm i
+// 2) cp .env.example .env  # then edit ALLOWED_ORIGINS if needed
+// 3) npm run dev
+//    -> http://localhost:4000/healthz
+//
+// Render deploy (Web Service)
+// - Build Command: npm install
+// - Start Command: npm start
+// - Add env vars: ALLOWED_ORIGINS, PUBLIC_ORIGIN (your Render URL)
+// - Ensure your app uses PORT and binds 0.0.0.0 (server.js does)
+
+// =============================================
+// (Optional) render.yaml at repo root for Blueprint deploys
+// =============================================
+// services:
+//   - type: web
+//     name: design-api
+//     runtime: node
+//     region: oregon
+//     repo: https://github.com/your-org/design-app
+//     branch: main
+//     rootDir: backend
+//     buildCommand: npm install
+//     startCommand: npm start
+//     envVars:
+//       - key: NODE_ENV
+//         value: production
+//       - key: PUBLIC_ORIGIN
+//         fromServiceUrl: true // Render will inject the service URL
